@@ -1,31 +1,41 @@
-from contextlib import asynccontextmanager
-from mcp.server.fastmcp import FastMCP, Context
+import asyncio
+from mcp.server.fastmcp import FastMCP
 from playwright.async_api import async_playwright
+import uvicorn
 
-@asynccontextmanager
-async def lifespan(server: FastMCP):
-    print("\n!!!!!!!!!!!!!\nENTERED LIFESPAN\n!!!!!!!!!!!!!\n")
+_pw = None
+_browser = None
+_page = None
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=False)
-        page = await browser.new_page()
-
-        await page.goto("https://strudel.cc/")
-        await page.title()
-
-        yield { "browser": browser, "page": page }
-
-        await browser.close()
-
-mcp = FastMCP("Strudel", lifespan=lifespan)
+mcp = FastMCP("Strudel")
 
 @mcp.tool()
-async def get_page_title(ctx: Context) -> str:
-    """Gets the current page title from the browser."""
-    page = ctx.request_context.lifespan_context["page"]
-    title = await page.title()
-    return f"Current page title: {title}"
+async def play_strudel(code: str) -> str:
+    """Injects Strudel code into the REPL and plays it.
+
+    Args:
+        code: The Strudel/TidalCycles JavaScript code to run, e.g. '$: s("bd hh sd hh")'
+    """
+    await _page.click(".cm-content")
+    await _page.keyboard.press("Control+a")
+    await _page.keyboard.type(code)
+    await _page.click("button[title='update']")
+    return f"Playing: {code}"
+
+async def main():
+    global _pw, _browser, _page
+
+    _pw = await async_playwright().start()
+    _browser = await _pw.chromium.launch(headless=False)
+    _page = await _browser.new_page(no_viewport=True)
+    await _page.goto("https://strudel.cc/")
+
+    config = uvicorn.Config(mcp.streamable_http_app(), host="0.0.0.0", port=8000)
+    server = uvicorn.Server(config)
+    await server.serve()
+
+    await _browser.close()
+    await _pw.stop()
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(mcp.streamable_http_app(), host="0.0.0.0", port=8000)
+    asyncio.run(main())
